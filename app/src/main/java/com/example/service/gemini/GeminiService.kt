@@ -214,7 +214,8 @@ class GeminiService(private val preferenceManager: GeminiPreferenceManager) {
         }
     }
 
-    private fun buildFinancialContext(
+    // User-provided names and notes must be formatting arguments, never format templates.
+    internal fun buildFinancialContext(
         accounts: List<AccountEntity>,
         categories: List<CategoryEntity>,
         transactions: List<TransactionEntity>,
@@ -233,14 +234,14 @@ class GeminiService(private val preferenceManager: GeminiPreferenceManager) {
         val sb = StringBuilder()
         val totalBalance = accounts.filter { !it.isArchived }.sumOf { it.balance }
         sb.appendLine("Базовая валюта: $baseCurrency")
-        sb.appendLine("Общий баланс активных счетов: %.2f $baseCurrency".format(Locale.US, totalBalance))
+        sb.appendLine("Общий баланс активных счетов: %.2f %s".format(Locale.US, totalBalance, baseCurrency))
         sb.appendLine("Финансовый цикл (по зарплате): $payday-е число месяца (текущий период: $paydayPeriodLabel)")
         sb.appendLine("Дней до следующей зарплаты: $daysUntilPayday")
         sb.appendLine("Основной банк месяца: ${if (bankOfTheMonth == "YANDEX") "Яндекс Банк (активирован выгодный кэшбэк)" else "ВТБ"}")
-        sb.appendLine("Доходы за текущий финансовый месяц: %.2f $baseCurrency".format(Locale.US, monthlyIncome))
-        sb.appendLine("Расходы за текущий финансовый месяц: %.2f $baseCurrency".format(Locale.US, monthlyExpense))
+        sb.appendLine("Доходы за текущий финансовый месяц: %.2f %s".format(Locale.US, monthlyIncome, baseCurrency))
+        sb.appendLine("Расходы за текущий финансовый месяц: %.2f %s".format(Locale.US, monthlyExpense, baseCurrency))
         val netSavings = monthlyIncome - monthlyExpense
-        sb.appendLine("Чистый остаток / Дефицит в этом цикле: %.2f $baseCurrency".format(Locale.US, netSavings))
+        sb.appendLine("Чистый остаток / Дефицит в этом цикле: %.2f %s".format(Locale.US, netSavings, baseCurrency))
 
         sb.appendLine("\nСтруктура счетов и банков пользователя:")
         accounts.filter { !it.isArchived }.forEach { acc ->
@@ -253,7 +254,9 @@ class GeminiService(private val preferenceManager: GeminiPreferenceManager) {
                 acc.name.contains("Яндекс", ignoreCase = true) -> " [Карта под повышенный кэшбэк]"
                 else -> ""
             }
-            sb.appendLine("- ${acc.name} (${acc.type}): %.2f ${acc.currency}$bankHint".format(Locale.US, acc.balance))
+            sb.appendLine("- %s (%s): %.2f %s%s".format(
+                Locale.US, acc.name, acc.type, acc.balance, acc.currency, bankHint
+            ))
         }
 
         sb.appendLine("\nРасходы по категориям в этом месяце:")
@@ -261,7 +264,9 @@ class GeminiService(private val preferenceManager: GeminiPreferenceManager) {
             sb.appendLine("- Нет расходов в этом месяце")
         } else {
             categorySpendings.forEach { cs ->
-                sb.appendLine("- ${cs.category.name}: %.2f $baseCurrency (%.1f%% от всех трат)".format(Locale.US, cs.totalAmount, cs.percentage))
+                sb.appendLine("- %s: %.2f %s (%.1f%% от всех трат)".format(
+                    Locale.US, cs.category.name, cs.totalAmount, baseCurrency, cs.percentage
+                ))
             }
         }
 
@@ -271,8 +276,8 @@ class GeminiService(private val preferenceManager: GeminiPreferenceManager) {
         } else {
             budgets.forEach { b ->
                 val status = if (b.isOverBudget) "ПРЕВЫШЕН!" else "в норме"
-                sb.appendLine("- ${b.category?.name ?: "Категория"}: потрачено %.2f из %.2f $baseCurrency (%.0f%%, $status)".format(
-                    Locale.US, b.spent, b.limit, b.percent * 100f
+                sb.appendLine("- %s: потрачено %.2f из %.2f %s (%.0f%%, %s)".format(
+                    Locale.US, b.category?.name ?: "Категория", b.spent, b.limit, baseCurrency, b.percent * 100f, status
                 ))
             }
         }
@@ -283,8 +288,8 @@ class GeminiService(private val preferenceManager: GeminiPreferenceManager) {
         } else {
             goals.forEach { g ->
                 val percent = if (g.targetAmount > 0) (g.currentAmount / g.targetAmount) * 100 else 0.0
-                sb.appendLine("- ${g.name}: %.2f из %.2f $baseCurrency (прогресс %.1f%%)".format(
-                    Locale.US, g.currentAmount, g.targetAmount, percent
+                sb.appendLine("- %s: %.2f из %.2f %s (прогресс %.1f%%)".format(
+                    Locale.US, g.name, g.currentAmount, g.targetAmount, baseCurrency, percent
                 ))
             }
         }
@@ -295,20 +300,24 @@ class GeminiService(private val preferenceManager: GeminiPreferenceManager) {
         sb.appendLine("- Мне должны (всего %.2f): %s".format(
             Locale.US,
             owedToMe.sumOf { it.amount },
-            if (owedToMe.isEmpty()) "нет" else owedToMe.joinToString { "${it.personName}: %.0f".format(Locale.US, it.amount) }
+            if (owedToMe.isEmpty()) "нет" else owedToMe.joinToString { "%s: %.0f".format(Locale.US, it.personName, it.amount) }
         ))
         sb.appendLine("- Я должен (всего %.2f): %s".format(
             Locale.US,
             iOwe.sumOf { it.amount },
-            if (iOwe.isEmpty()) "нет" else iOwe.joinToString { "${it.personName}: %.0f".format(Locale.US, it.amount) }
+            if (iOwe.isEmpty()) "нет" else iOwe.joinToString { "%s: %.0f".format(Locale.US, it.personName, it.amount) }
         ))
 
         sb.appendLine("\nПоследние операции:")
         val dateFormat = SimpleDateFormat("dd.MM", Locale.getDefault())
         transactions.take(10).forEach { tx ->
             val sign = if (tx.type == "INCOME") "+" else "-"
-            sb.appendLine("- [${dateFormat.format(Date(tx.timestamp))}] $sign%.2f: ${tx.note.ifBlank { tx.type }}".format(
-                Locale.US, tx.amount
+            sb.appendLine("- [%s] %s%.2f: %s".format(
+                Locale.US,
+                dateFormat.format(Date(tx.timestamp)),
+                sign,
+                tx.amount,
+                tx.note.ifBlank { tx.type }
             ))
         }
 
