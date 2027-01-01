@@ -1286,12 +1286,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             promptType = promptType
         )
 
-        _aiMessages.value = _aiMessages.value + userMessage
+        val previousMessages = _aiMessages.value
+        _aiMessages.value = previousMessages + userMessage
         _aiState.value = AiState.Loading
 
         viewModelScope.launch {
             repository.saveAiMessage(userMessage)
-            executeGeminiRequest(promptType, userQuestion)
+            executeGeminiRequest(promptType, userQuestion, previousMessages)
         }
     }
 
@@ -1307,16 +1308,21 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
+        val previousMessages = _aiMessages.value.dropLast(1)
         _aiState.value = AiState.Loading
 
         viewModelScope.launch {
             val userQuestion = if (lastMessage.promptType == AiPromptType.CUSTOM) lastMessage.text else null
             val promptType = lastMessage.promptType ?: AiPromptType.CUSTOM
-            executeGeminiRequest(promptType, userQuestion)
+            executeGeminiRequest(promptType, userQuestion, previousMessages)
         }
     }
 
-    private suspend fun executeGeminiRequest(promptType: AiPromptType, userQuestion: String?) {
+    private suspend fun executeGeminiRequest(
+        promptType: AiPromptType,
+        userQuestion: String?,
+        previousMessages: List<AiMessage>
+    ) {
         val currentState = uiState.value
         val result = geminiService.askAssistant(
             promptType = promptType,
@@ -1331,7 +1337,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             monthlyIncome = currentState.monthlyIncome,
             monthlyExpense = currentState.monthlyExpense,
             categorySpendings = currentState.categorySpendings,
-            conversationHistory = _aiMessages.value,
+            // GeminiService adds the current user turn itself.
+            conversationHistory = previousMessages,
             payday = currentState.payday,
             paydayPeriodLabel = currentState.paydayPeriodLabel,
             daysUntilPayday = currentState.daysUntilPayday,
